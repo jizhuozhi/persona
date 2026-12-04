@@ -126,6 +126,11 @@ type Settings struct {
 	// escalating to needs_user (and the model_led rework ROI reminder threshold).
 	// Nil / <= 0 defaults to maxReworkRounds (2). Always bounded by [1, maxTotalReworkRounds].
 	MaxReworkRounds *int `json:"max_rework_rounds,omitempty"`
+	// AutopullIdleDirections is opt-in (nil/false by default): only when
+	// orchestration_policy == "model_led" and this flag is true, Persona periodically
+	// scans active directions with open capacity and quietly wakes idle direction
+	// leaders that have unattended-eligible ready to-dos.
+	AutopullIdleDirections *bool `json:"autopull_idle_directions,omitempty"`
 	// RecordingDays is the old single retention of recordings (#3235): read as RecordingAudioDays while that is unset,
 	// and a write of it sets RecordingAudioDays (#16412).
 	RecordingDays *int `json:"recording_days,omitempty"`
@@ -193,8 +198,7 @@ type Settings struct {
 	// attentionDigest is the effective digest override from the Manager database. Its legacy JSON field remains
 	// readable until the owner saves a workspace digest.
 	attentionDigest *int
-	// IntegrationsV2 enables unified Integrations & Extensions (#14802). An unset preference defaults to on.
-	// An explicit false opts out.
+	// IntegrationsV2 retains the saved Labs preference for a downgrade (#14802).
 	IntegrationsV2 *bool `json:"integrations_v2,omitempty"`
 	// AgentsHighlights enables the experimental Agents Highlights tab (#18803). nil is off (the default).
 	AgentsHighlights *bool `json:"agents_highlights,omitempty"`
@@ -241,9 +245,14 @@ type Settings struct {
 	// to), its terminal tab is closed too, through the "Archive and close" path (#10355, agent_terminal_close.go).
 	// nil is off (the default): the terminal stays, as since #4754.
 	CloseEndedTerminals *bool `json:"close_ended_terminals,omitempty"`
-	// AgentCardsToOwner: an ordinary Agent's questions, permissions, plans and terminal dialogs go straight to the
-	// owner instead of a supervising conversation first (#20354, ask_owner.go). nil is off (the default).
+	// AgentCardsToOwner is the older on/off form of AgentCardSupervision (#20354), read only while
+	// AgentCardSupervision is unset: true resolves to "off", nil or false resolves to "main_only" (the default).
 	AgentCardsToOwner *bool `json:"agent_cards_to_owner,omitempty"`
+	// AgentCardSupervision controls which ordinary Agents' questions, permissions, plans and terminal dialogs go to a
+	// supervising conversation first (ask_owner.go, #22285): "main_only" (default — only Agents on an open supervised
+	// to-do originated by Persona's main conversation), "supervised" (any open supervised to-do), "all" (every ordinary
+	// Agent, including standalone Agents' ordinary permissions), or "off" (all straight to the owner).
+	AgentCardSupervision string `json:"agent_card_supervision,omitempty"`
 	// AgentAutoNaming corrects recognizable placeholder names; nil is on. Manual titles are protected.
 	AgentAutoNaming *bool `json:"agent_auto_naming,omitempty"`
 	// AgentAutoNamingMax counts successful automatic title changes per session; nil is one.
@@ -543,7 +552,6 @@ func (v Settings) tasksKernelOn() bool {
 func (v Settings) restartAutoResumeOn() bool {
 	return v.RestartAutoResume != nil && *v.RestartAutoResume
 }
-func (v Settings) integrationsV2On() bool { return v.IntegrationsV2 == nil || *v.IntegrationsV2 }
 func (v Settings) agentsHighlightsOn() bool {
 	return v.AgentsHighlights != nil && *v.AgentsHighlights
 }
@@ -635,16 +643,6 @@ func (v Settings) todosV2DigestWindowMinutes() int {
 		return *v.TodosV2DigestWindowMinutes
 	}
 	return todosV2DefaultDigestWindowMinutes
-}
-
-// integrationsV2On applies the default only to a successfully read profile or its last good copy.
-// Receive and routing callers can retry a cold read failure without admitting the message.
-func (s *Service) integrationsV2On(ctx context.Context) (bool, error) {
-	v, ok := s.settingsLastGood(ctx)
-	if !ok {
-		return false, errAssistantSettingsUnread
-	}
-	return v.integrationsV2On(), nil
 }
 
 // prEventsRouteToAgentOn reports whether assistant.pr_events_route_to_agent is enabled (off by default).
@@ -879,6 +877,7 @@ func (s *Service) settingsLastGood(ctx context.Context) (Settings, bool) {
 	if v, ok := s.savedSettings(ctx); ok {
 		return v, true
 	}
+	rejectTodoListCache(ctx)
 	s.prefs.mu.Lock()
 	cached := s.prefs.cached // a save during the failed read may already have put newer settings here
 	var v Settings
@@ -887,6 +886,14 @@ func (s *Service) settingsLastGood(ctx context.Context) (Settings, bool) {
 	}
 	s.prefs.mu.Unlock()
 	return v, cached != nil
+}
+
+// ensureSettingsReadable lets channel entry points retry a cold read failure. An empty store is a valid profile.
+func (s *Service) ensureSettingsReadable(ctx context.Context) error {
+	if _, ok := s.settingsLastGood(ctx); !ok {
+		return errAssistantSettingsUnread
+	}
+	return nil
 }
 
 // recordingTextDaysNow is recordingTextDays for the knowledge base's engine, which has no context of its own. A
@@ -1143,6 +1150,7 @@ type assistantView struct {
 	ReadonlyMode            string `json:"readonly_mode"`
 	OrchestrationPolicy     string `json:"orchestration_policy"`
 	MaxReworkRounds         int    `json:"max_rework_rounds"`
+	AutopullIdleDirections  bool   `json:"autopull_idle_directions"`
 	// RecordingDays, DeliveryGate and DoneNeedsDelivery are in effect, like MainTasksQuiet. RecordingDays is the old
 	// name of RecordingAudioDays, for clients from before #16412 (0: forever).
 	RecordingDays      int    `json:"recording_days"`
@@ -1207,11 +1215,13 @@ type assistantView struct {
 	MemoryDreaming bool `json:"memory_dreaming"`
 	// CloseEndedTerminals is in effect, like DoneNeedsDelivery.
 	CloseEndedTerminals bool `json:"close_ended_terminals"`
-	// AgentCardsToOwner is in effect, like DoneNeedsDelivery.
-	AgentCardsToOwner            bool `json:"agent_cards_to_owner"`
-	AgentAutoNaming              bool `json:"agent_auto_naming"`
-	AgentAutoNamingMax           int  `json:"agent_auto_naming_max"`
-	AgentAutoNamingIntervalHours int  `json:"agent_auto_naming_interval_hours"`
+	// AgentCardsToOwner is in effect (true when AgentCardSupervision is "off"), for clients that know only the switch.
+	AgentCardsToOwner bool `json:"agent_cards_to_owner"`
+	// AgentCardSupervision is in effect: off, main_only, supervised or all.
+	AgentCardSupervision         string `json:"agent_card_supervision"`
+	AgentAutoNaming              bool   `json:"agent_auto_naming"`
+	AgentAutoNamingMax           int    `json:"agent_auto_naming_max"`
+	AgentAutoNamingIntervalHours int    `json:"agent_auto_naming_interval_hours"`
 	// InboxSignals is in effect, like DoneNeedsDelivery.
 	InboxSignals bool `json:"inbox_signals"`
 	// InboxTodoForward is in effect, like InboxSignals (#12492).
@@ -1239,6 +1249,11 @@ func (s *Service) view(ctx context.Context, withArchived bool, space ...string) 
 }
 
 func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived bool, space ...string) assistantView {
+	out, _, _ := s.viewWithSettingsAndTopics(ctx, v, withArchived, true, space...)
+	return out
+}
+
+func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, withArchived, includeTopicSummaries bool, space ...string) (assistantView, bool, error) {
 	v.Leaders = s.listedDirectionLeaders(ctx, v.Leaders)
 	sp := ""
 	if len(space) > 0 {
@@ -1277,6 +1292,7 @@ func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived
 		ReadonlyMode:                 readonlyModeOf(v),
 		OrchestrationPolicy:          orchestrationPolicyOf(v),
 		MaxReworkRounds:              maxReworkRoundsOf(v),
+		AutopullIdleDirections:       autopullIdleDirectionsOf(v),
 		MainBackgroundFolded:         quietOn(v.MainBackgroundFolded),
 		FoldRoutineRelayReplies:      v.foldRoutineRelayReplies(),
 		WorkGuide:                    v.workGuideOn(),
@@ -1288,7 +1304,7 @@ func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived
 		TodosV2FoldChildren:          v.todosV2FoldChildrenOn(),
 		TodosV2QuietHours:            v.todosV2QuietHours(),
 		TodosV2DigestWindowMinutes:   v.todosV2DigestWindowMinutes(),
-		IntegrationsV2:               v.integrationsV2On(),
+		IntegrationsV2:               integrationsV2CompatibilityValue,
 		AgentsHighlights:             v.agentsHighlightsOn(),
 		TimelineHighlights:           v.timelineHighlightsOn(),
 		MemoryExtensionStandingBytes: v.memoryExtensionStandingBytes(),
@@ -1307,7 +1323,8 @@ func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived
 		TaskLessons:                  v.TaskLessons != nil && *v.TaskLessons,
 		MemoryDreaming:               s.memoryDreamingOn(ctx, v),
 		CloseEndedTerminals:          v.CloseEndedTerminals != nil && *v.CloseEndedTerminals,
-		AgentCardsToOwner:            v.AgentCardsToOwner != nil && *v.AgentCardsToOwner,
+		AgentCardsToOwner:            agentCardsToOwnerOf(v),
+		AgentCardSupervision:         agentCardSupervisionOf(v),
 		AgentAutoNaming:              quietOn(v.AgentAutoNaming),
 		AgentAutoNamingMax:           agentNamingLimit(v),
 		AgentAutoNamingIntervalHours: agentNamingInterval(v),
@@ -1344,7 +1361,17 @@ func (s *Service) viewWithSettings(ctx context.Context, v Settings, withArchived
 	if sp == "" && s.hasExtraViewMachines(ctx, v) {
 		out.Conversations = s.appendExtraViewConversations(ctx, v, withArchived, out.Conversations)
 	}
-	return out
+	var (
+		topicsAvailable bool
+		topicsErr       error
+	)
+	if includeTopicSummaries {
+		topicsAvailable, topicsErr = s.attachConversationTopicSummaries(ctx, v.MachineID, sp, out.Conversations)
+		if topicsErr != nil {
+			s.logf("conversation topics: list summary projection failed: %v", topicsErr)
+		}
+	}
+	return out, topicsAvailable, topicsErr
 }
 
 func (s *Service) viewMachineConversations(ctx context.Context, d Device) []proto.Session {
@@ -1422,11 +1449,31 @@ func (s *Service) profileRoutes() {
 			apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
 			return
 		}
-		out := s.viewWithSettings(r.Context(), s.effective(r.Context(), cfg), archived == "1" || archived == "true", space)
+		isExt := r.Header.Get(RoleHeader) == roleExtension
+		topicsFilter := strings.TrimSpace(r.URL.Query().Get("topics"))
+		if topicsFilter != "" {
+			if isExt {
+				apierr.Write(w, http.StatusForbidden, i18n.Err("assistant-model_pick.err_role"))
+				return
+			}
+			if topicsFilter != conversationTopicsFilterNeedsAction {
+				writeConversationTopicError(w, errors.New("invalid conversation topics filter"))
+				return
+			}
+		}
+		ctx := withCachedDevices(r.Context())
+		out, topicsAvailable, topicsErr := s.viewWithSettingsAndTopics(ctx, s.effective(ctx, cfg), archived == "1" || archived == "true", !isExt, space)
+		if topicsFilter != "" {
+			if !topicsAvailable || topicsErr != nil {
+				writeConversationTopicError(w, errConversationTopicsUnavailable)
+				return
+			}
+			out.Conversations = filterConversationsByTopics(out.Conversations, topicsFilter)
+		}
 		if tag := strings.TrimSpace(r.URL.Query().Get("tag")); tag != "" {
 			out.Conversations = slices.DeleteFunc(out.Conversations, func(c proto.Session) bool { return !hasTag(c, tag) })
 		}
-		if r.Header.Get(RoleHeader) == roleExtension {
+		if isExt {
 			out.StartDefaults = nil // read with its own scope (GET /api/v1/assistant/start-defaults), not assistant.ask
 			out.Conversations = s.extensionViewConversations(r.Context(), out.Conversations)
 		}

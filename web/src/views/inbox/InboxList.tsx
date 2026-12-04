@@ -17,6 +17,7 @@ import { href, navigate, onLinkClick } from "../../lib/router";
 import { openedInInbox, openedItemState } from "../../lib/inbox-nav";
 import { restoreListScroll, useInboxListScroll, useInboxView } from "../../lib/inbox-view-memory";
 import { useInboxSources } from "../../lib/inbox-sources";
+import { integrationHref } from "../../lib/settings-href";
 import { subscriptionsHref, useInboxSourcesShown, useSubscriptionsShown } from "../../lib/subscriptions";
 import { type Manager } from "../../lib/managers";
 import { scoped, useScope, useScoped } from "../../lib/current-assistant";
@@ -26,7 +27,9 @@ import { inboxSourceVisibility, visibleInboxKinds } from "../../lib/inbox-source
 import { directoryVisibleCards } from "../../lib/sessions";
 import type { Interaction } from "../../lib/types";
 import { t } from "../../i18n";
-import { requestRoute } from "../../lib/card-focus";
+import { cardState, requestRoute } from "../../lib/card-focus";
+import { useDirectionName } from "../../lib/direction-names";
+import { resolveInteractionFallbackTitle } from "../../lib/interaction-title";
 import { requestHome, requestHomeMachine } from "../../lib/child-sessions";
 import { Button, Collapse, cx, Dialog, IconButton, Loading, Menu, Spinner, toast, useMenu, type MenuItem } from "../../ui/atoms";
 import { errorText } from "../../lib/api";
@@ -603,7 +606,7 @@ export function InboxList({ selected, routed, picked = null, onPicked, listBesid
               // source subscriptions (#2041): every subscription, with the Inbox's other settings
               // with inbox_sources (#5278): every source of the Inbox, Settings' Inbox Sources (one home for them)
               ...(subscriptionsShown ? [{ key: "subscriptions", label: sourcesShown ? t("inbox-inboxlist.sources") : t("inbox-inboxlist.subscriptions"), icon: "loop" as const,
-                onSelect: () => navigate(sourcesShown ? "/settings?tab=sources" : subscriptionsHref()) }] : []),
+                onSelect: () => navigate(sourcesShown ? integrationHref({ kind: "data-flow" }) : subscriptionsHref()) }] : []),
             ]} />
         )}
         {mutesOpen && <MutesDialog onClose={() => setMutesOpen(false)} />}
@@ -1280,17 +1283,21 @@ const AgentRow = memo(function AgentRow({ ix, off = false }: { ix: Interaction; 
   const to = useStore((s) => ix.session_id === "" || ix.folded_as === "side" || ix.folded_side ? requestRoute(ix) : conversationRoute(requestHomeMachine(ix), requestHome(ix), s.sessions, s.assistant));
   const persona = to.name === "persona";
   const where = useStore((s) => (persona ? "Persona" : machineWithHub(ix.machine_id, s.machines)));
+  const directionName = useDirectionName(ix.session_id);
+  const fallbackTitle = useStore((s) => resolveInteractionFallbackTitle(ix, {
+    sessions: s.sessions, sessionSummaries: s.sessionSummaries, assistant: s.assistant, todos: s.todos, directionName,
+  }));
   const ask = interactionAsk(ix);
   const glyph = IX_GLYPH[ix.kind];
   return (
     // an item row's treatment (R1, 2026-12): on the list, the hairline under it, its mark as small as an avatar there
-    <a href={href(to)} onClick={(e) => onLinkClick(e, to)} inert={off} className={cx(ROW, "flex gap-2.5 px-2.5 pt-1.5 pb-2 transition-[background-color,opacity] duration-150", off ? "opacity-45" : "hover:bg-hover")}>
+    <a href={href(to)} onClick={(e) => onLinkClick(e, to, to.name === "request" ? null : cardState(ix.id))} inert={off} className={cx(ROW, "flex gap-2.5 px-2.5 pt-1.5 pb-2 transition-[background-color,opacity] duration-150", off ? "opacity-45" : "hover:bg-hover")}>
       <span className="mt-px flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-field text-status-needs-ink">
         {glyph === "list" || glyph === "terminal" ? <Icon name={glyph} size={14} stroke={2} /> : <Glyph name={glyph} size={14} stroke={2} />}
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-meta font-semibold text-ink">{interactionAgentTitle(ix)}</span>
+          <span className="truncate text-meta font-semibold text-ink">{interactionAgentTitle(ix, fallbackTitle)}</span>
           <span className="flex-1" />
           <span className="shrink-0 text-submeta text-ink-3 tabular-nums">{shortTime(ix.created_at)}</span>
         </span>
