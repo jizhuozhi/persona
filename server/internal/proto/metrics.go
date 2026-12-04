@@ -20,10 +20,20 @@ type MetricSample struct {
 	// ClaudeProcs is the node user's running claude processes at sampling time (the admission gate's process cap).
 	// Nil when the platform cannot count them (older nodes, non-Linux): callers skip the process check, never read it
 	// as zero.
-	ClaudeProcs     *int     `json:"claude_procs,omitempty"`
-	BatteryPercent  *float64 `json:"battery_percent,omitempty"`  // battery charge % (0–100), nil when absent/unreadable
-	BatteryCharging *bool    `json:"battery_charging,omitempty"` // true while charging, nil when absent/unknown
-	TempC           *float64 `json:"temp_c,omitempty"`           // host/SoC/CPU temperature in °C (0, 125], nil when absent/invalid
+	ClaudeProcs     *int        `json:"claude_procs,omitempty"`
+	BatteryPercent  *float64    `json:"battery_percent,omitempty"`  // battery charge % (0–100), nil when absent/unreadable
+	BatteryCharging *bool       `json:"battery_charging,omitempty"` // true while charging, nil when absent/unknown
+	TempC           *float64    `json:"temp_c,omitempty"`           // host/SoC/CPU temperature in °C (0, 125], nil when absent/invalid
+	GPUs            []GPUMetric `json:"gpus,omitempty"`             // the latest sample only, not kept
+}
+
+// GPUMetric is a reading from one GPU. A nil value means the driver did not report the metric.
+type GPUMetric struct {
+	Index              int      `json:"index"`
+	Name               string   `json:"name"`
+	UtilizationPercent *float64 `json:"utilization_percent,omitempty"`
+	MemoryUsedBytes    *int64   `json:"memory_used_bytes,omitempty"`
+	MemoryTotalBytes   *int64   `json:"memory_total_bytes,omitempty"`
 }
 
 // MetricPoint is one step of a machine's history (GET /api/v1/machines/{id}/metrics): the average over the step,

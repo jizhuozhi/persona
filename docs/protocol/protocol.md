@@ -1293,9 +1293,11 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
  "trust":"pending","error_code":"never_connected"}
 
 // MetricSample: one reading (every 10 seconds). Unmeasured fields are absent (the first reading has no cpu / net_*), not 0; cores is Linux only;
-// load is the raw 1-minute load average, not divided by the cores (clients show it per core: docs/server/machines.md "What load counts")
+// load is the raw 1-minute load average, not divided by the cores (clients show it per core: docs/server/machines.md "What load counts").
+// Optional gpus is current-only. Index is local to the driver. Each entry reports utilization in percent and video memory in bytes. Unavailable readings are absent.
 {"t":1790003600,"cpu":42.5,"cores":[40,45],"load":3.1,"mem_used":34359738368,"mem_total":68719476736,
- "swap_used":0,"swap_total":0,"net_rx":1024.5,"net_tx":512,"disk_used":10737418240,"disk_total":107374182400}
+ "swap_used":0,"swap_total":0,"net_rx":1024.5,"net_tx":512,"disk_used":10737418240,"disk_total":107374182400,
+ "gpus":[{"index":0,"name":"NVIDIA GeForce RTX 4090","utilization_percent":61,"memory_used_bytes":10737418240,"memory_total_bytes":25769803776}]}
 
 // MetricPoint: one step in history (average within the step); gap means a break here, don't draw a line across it. mem / swap / disk are bytes used
 {"t":1790000000,"cpu":10.2,"load":1.25,"mem":34359738368,"swap":0,"rx":2048,"tx":512,"disk":10737418240}
