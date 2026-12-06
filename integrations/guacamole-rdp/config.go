@@ -85,7 +85,6 @@ func parseConfig(input io.Reader) (config, error) {
 		if err := target.validate(); err != nil {
 			return config{}, fmt.Errorf("target %s: %w", id, err)
 		}
-		target.CertFingerprint = strings.ToLower(strings.ReplaceAll(target.CertFingerprint, ":", ""))
 		raw.Targets[id] = target
 	}
 	return config{
@@ -115,7 +114,7 @@ func allowedGatewayURL(u *url.URL) bool {
 	return host == localGateway || host == "localhost" || (err == nil && ip.IsLoopback())
 }
 
-func (t rdpTarget) validate() error {
+func (t *rdpTarget) validate() error {
 	if t.Hostname == "" || strings.ContainsAny(t.Hostname, " /\\@?#\t\r\n") ||
 		t.Port < 1 || t.Port > 65535 || t.Username == "" || t.Password == "" {
 		return errors.New("hostname, port, username and password are required")
@@ -124,5 +123,7 @@ func (t rdpTarget) validate() error {
 	if err != nil || len(fingerprint) != 32 {
 		return errors.New("cert_fingerprint must contain a SHA-256 fingerprint")
 	}
+	// FreeRDP matches the pin against its colon-separated certificate digest.
+	t.CertFingerprint = strings.ReplaceAll(fmt.Sprintf("% x", fingerprint), " ", ":")
 	return nil
 }

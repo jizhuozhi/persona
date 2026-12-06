@@ -32,7 +32,7 @@ func testConfig(t *testing.T, guacamoleURL string) config {
 		"json_secret_key": strings.Repeat("ab", 16),
 		"targets": map[string]rdpTarget{
 			"desktop-one": {"desktop.example", 3389, "rdp-user", "example-password", "", strings.Repeat("cd", 32)},
-			"desktop-two": {"other.example", 3390, "rdp-user", "other-password", "", strings.Repeat("ef", 32)},
+			"desktop-two": {"other.example", 3390, "rdp-user", "other-password", "", strings.Repeat("EF:", 31) + "EF"},
 		},
 	}
 	body, err := json.Marshal(keys)
@@ -42,6 +42,9 @@ func testConfig(t *testing.T, guacamoleURL string) config {
 	cfg, err := parseConfig(bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := cfg.Targets["desktop-two"].CertFingerprint; got != strings.Repeat("ef:", 31)+"ef" {
+		t.Fatalf("colon-delimited pin was not normalized: %q", got)
 	}
 	return cfg
 }
@@ -276,7 +279,7 @@ func verifyGuacamoleClaim(t *testing.T, secret [16]byte, payload string) {
 	if claim.Username != "dev_browser" || claim.Expires <= time.Now().UnixMilli() || len(claim.Connections) != 1 ||
 		conn.Protocol != "rdp" || conn.Parameters["hostname"] != "desktop.example" ||
 		conn.Parameters["port"] != "3389" || conn.Parameters["security"] != "nla" ||
-		conn.Parameters["cert-fingerprints"] != "sha256:"+strings.Repeat("cd", 32) ||
+		conn.Parameters["cert-fingerprints"] != "sha256:"+strings.Repeat("cd:", 31)+"cd" ||
 		conn.Parameters["ignore-cert"] != "" || conn.Parameters["disable-copy"] != "true" ||
 		conn.Parameters["disable-paste"] != "true" {
 		t.Error("the claim did not bind the requested machine and its certificate")
