@@ -21,8 +21,10 @@ On the Hub host, use a private directory outside the checkout. Create the shared
 install -d -m 0700 "$HOME/.config/persona-guacamole"
 export GUACAMOLE_JSON_KEY_FILE="$HOME/.config/persona-guacamole/json-key"
 if [ ! -f "$GUACAMOLE_JSON_KEY_FILE" ]; then
-    ( umask 077; set -C; openssl rand -hex 16 | tr -d '\n' > "$GUACAMOLE_JSON_KEY_FILE" )
-    chmod 0444 "$GUACAMOLE_JSON_KEY_FILE"
+    ( umask 077; set -Ce
+      json_key=$(openssl rand -hex 16)
+      printf '%s' "$json_key" > "$GUACAMOLE_JSON_KEY_FILE"
+      chmod 0444 "$GUACAMOLE_JSON_KEY_FILE" )
 fi
 docker compose -f integrations/guacamole-rdp/deploy/compose.yaml up -d
 ```
@@ -39,7 +41,7 @@ openssl x509 -in /path/to/rdp-server.crt -outform DER | openssl dgst -sha256 -bi
 
 ## Serve the viewer on Persona's origin
 
-From the repository root, install the viewer into a directory readable by the HTTPS web server. The installer fetches Apache Guacamole Common JS 1.6.0 from Maven Central, verifies the release ZIP against its pinned SHA-256 and installs `all.min.js` as `vendor/guacamole.min.js`.
+From the repository root, install the viewer with Python 3 into a directory readable by the HTTPS web server. The online path uses curl. The installer fetches Apache Guacamole Common JS 1.6.0 from Maven Central, verifies the release ZIP against its pinned SHA-256 and installs `all.min.js` as `vendor/guacamole.min.js`.
 
 ```sh
 python3 integrations/guacamole-rdp/deploy/install-viewer.py /srv/persona/rdp-viewer
@@ -47,7 +49,7 @@ python3 integrations/guacamole-rdp/deploy/install-viewer.py /srv/persona/rdp-vie
 
 For an offline installation, put the same [release ZIP](https://repo.maven.apache.org/maven2/org/apache/guacamole/guacamole-common-js/1.6.0/guacamole-common-js-1.6.0.zip) on the machine and pass `--archive /path/to/guacamole-common-js-1.6.0.zip`. The checksum check remains in effect. The Compose images can likewise be loaded from trusted image archives, then started with `up -d --pull never`.
 
-Adapt [the Nginx snippet](deploy/nginx.conf) inside Persona's existing HTTPS server. Set your public Persona origin in the viewer's Content Security Policy and use the actual Hub upstream. The viewer lives at `/api/rdp-viewer/`, which the Persona service worker passes through to the server. If Persona is installed under a URL prefix, use the same prefix in the static route, the browser-facing tunnel route and `viewer_url`. The proxy must pass the tunnel to the extension route as it does other Hub API requests.
+Adapt [the Nginx snippet](deploy/nginx.conf) inside Persona's existing HTTPS server. Set your public Persona origin in the viewer's Content Security Policy and use the actual Hub upstream. The viewer lives at `/api/rdp-viewer/`, which the Persona service worker passes through to the server. If Persona is installed under a URL prefix, use the same prefix in the static route, the browser-facing tunnel route and `viewer_url`. Pass the tunnel to the extension route using the same prefix rewrite as other Hub API requests.
 
 The tunnel requires HTTP/1.1 WebSocket upgrade, including its subprotocol. It uses the standard browser WebSocket API, so its URL carries the device token and a short-lived launch grant. Keep the tunnel query out of reverse proxy, CDN and tracing logs. The snippet excludes the exact tunnel route from request logging. Leave the launch endpoint on the normal authenticated Hub API and keep Guacamole's own web application private.
 
@@ -97,7 +99,7 @@ After creating or modifying `config.json`, use **Restart** in the extension's de
 
 ## Verify the full connection
 
-1. In a signed-in Persona Web tab, open **Computers**, select the computer configured in `targets`, and open **Remote Desktop**. Confirm a real desktop frame arrives.
+1. In a signed-in Persona Web tab, open **Computers**, select the computer configured in `targets`, and select **Open remote desktop** under **Remote Desktop**. Confirm a real desktop frame arrives.
 2. Select **Take control**, open a text editor in the remote desktop and enter a short test string. Confirm the result is visible inside the remote desktop. Return to view-only, then disconnect. A reachable port, a green WebSocket handshake or browser input frames alone cannot prove rendering and input reach the desktop.
 3. Open the viewer in a separate browser profile without a Persona sign-in. It should ask for sign-in instead of opening the desktop.
 4. From outside the Hub host, confirm the Guacamole web application's private port and `guacd` port 4822 are unavailable.

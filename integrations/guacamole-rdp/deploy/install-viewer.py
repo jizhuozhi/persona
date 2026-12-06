@@ -6,8 +6,8 @@ import hashlib
 import io
 import os
 import shutil
-import tempfile
 import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -59,7 +59,7 @@ def main() -> int:
         else:
             command = [
                 "curl", "--fail", "--silent", "--show-error", "--location",
-                "--proto", "=https", "--max-time", "30",
+                "--proto", "=https", "--proto-redir", "=https", "--max-time", "30",
                 "--max-filesize", str(MAX_ARCHIVE_BYTES), ARCHIVE_URL,
             ]
             archive = subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout
