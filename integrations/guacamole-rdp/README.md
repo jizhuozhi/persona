@@ -33,7 +33,7 @@ Use a 32-digit hexadecimal key with no trailing newline. The Compose file mounts
 
 The example gateway is available to the Hub at `http://127.0.0.1:18080/guacamole/`. Set `GUACAMOLE_PORT` before starting Compose if that port is in use. If the Hub runs in a container, use an arrangement where its host-access proxy can reach the private gateway, or an extension-approved HTTPS gateway. The two containers must share a network. Only `guacd` needs a route to the RDP machines, and private endpoints must be reachable from that container. If the RDP server also runs on the Docker host, configure a private route or a firewall rule limited to the gateway. A `localhost` RDP address inside `guacd` refers to that container.
 
-An RDP server's TLS certificate is pinned per computer. Obtain the certificate from the server or its administrator before configuring Persona. For a local certificate file, this command prints its SHA-256 fingerprint as 64 hex digits.
+Each computer supplies an RDP TLS certificate fingerprint. Obtain the certificate from the server or its administrator before configuring Persona. Guacamole passes the fingerprint to FreeRDP. A matching fingerprint allows a dedicated self-signed certificate, and FreeRDP can also accept certificates that pass its usual hostname and trust-store checks. For a local certificate file, this command prints its SHA-256 fingerprint as 64 hex digits.
 
 ```sh
 openssl x509 -in /path/to/rdp-server.crt -outform DER | openssl dgst -sha256 -binary | xxd -p -c 64
@@ -93,7 +93,7 @@ Under the extension's reported `data_dir`, create `config.json` owned by the Hub
 - `viewer_url` must match the HTTPS origin of the Persona Web app and must end with `/api/rdp-viewer/`.
 - `guacamole_url` points to the Guacamole web application's context root. For the default extension sandbox, use `host.persona.internal` to route to a gateway on the Hub's loopback. If using a separate HTTPS host, allow its destination in the extension's **Network and isolation** settings. Keep the HTTPS certificate trusted by the extension.
 - `json_secret_key` matches the file mounted into Guacamole. Keep it out of URLs, command arguments and logs.
-- Each target contains the address reachable by `guacd`, the RDP account credentials and the pinned server certificate. Add `domain` for an account that needs it. Use a dedicated account with access appropriate to the desktop's tasks.
+- Each target contains the address reachable by `guacd`, the RDP account credentials and the server certificate fingerprint. Add `domain` for an account that needs it. Use a dedicated account with access appropriate to the desktop's tasks.
 
 After creating or modifying `config.json`, use **Restart** in the extension's details in the Hub admin console. Alternatively disable and re-enable the extension to reload its configuration. Secret or certificate rotation requires changing the affected configuration, then restarting the extension. A new Guacamole JSON key also requires recreating the Guacamole container with that key.
 
