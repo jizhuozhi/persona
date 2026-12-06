@@ -22,6 +22,7 @@ var manifest []byte
 type integrationRuntime struct {
 	config  config
 	handler http.Handler
+	manager string
 }
 
 func main() {
@@ -61,14 +62,18 @@ func program(configFile string) ext.Program {
 			lookup := func(ctx context.Context, machine string) (bool, error) {
 				return machineOnline(ctx, hub, machine)
 			}
-			running.Store(&integrationRuntime{config: cfg, handler: newGateway(cfg, lookup)})
+			manager := os.Getenv("PERSONA_MANAGER")
+			if manager == "" {
+				manager = "assistant" // The built-in manager has this ID and no PERSONA_MANAGER.
+			}
+			running.Store(&integrationRuntime{config: cfg, handler: newGateway(cfg, lookup), manager: manager})
 			return nil, nil
 		},
 		UI: map[string]ext.Page{
 			extensionID: {
 				Render: func(_ context.Context, request *ext.UIRequest) (*wire.View, error) {
 					if runtime := running.Load(); runtime != nil {
-						return machineSection(runtime.config, request)
+						return machineSection(runtime.config, runtime.manager, request)
 					}
 					return nil, noDesktop()
 				},

@@ -55,7 +55,7 @@ func noDesktop() error {
 	return &ext.Error{Code: wire.ErrorCodeUnsupported, Message: "no remote desktop is available for this page"}
 }
 
-func machineSection(cfg config, request *ext.UIRequest) (*wire.View, error) {
+func machineSection(cfg config, manager string, request *ext.UIRequest) (*wire.View, error) {
 	machine := request.Machine
 	if request.Placement != wire.PlacementMachineSection || request.Platform != wire.PlatformWeb || machine == nil || cfg.ViewerURL == nil {
 		return nil, noDesktop()
@@ -72,6 +72,7 @@ func machineSection(cfg config, request *ext.UIRequest) (*wire.View, error) {
 		query := viewer.Query()
 		query.Set("machine", machine.ID)
 		query.Set("lang", language)
+		query.Set("manager", manager)
 		viewer.RawQuery = query.Encode()
 		item = wire.Component{Type: wire.ComponentLink, Title: words.Open, URL: viewer.String()}
 	}

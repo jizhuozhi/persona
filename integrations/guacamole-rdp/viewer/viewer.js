@@ -3,6 +3,7 @@ import { viewerMessages } from "./messages.js";
 const location = new URL(window.location.href);
 const { locale, text } = viewerMessages(location.searchParams.get("lang"), navigator.language);
 const machine = location.searchParams.get("machine") ?? "";
+const manager = location.searchParams.get("manager");
 const validMachine = /^[a-z0-9][a-z0-9._-]{0,62}$/.test(machine);
 const secure = location.protocol === "https:";
 const clientLibrary = window.Guacamole;
@@ -64,6 +65,18 @@ function resize(current) {
   current.width = width;
   current.height = height;
   current.client.sendSize(width, height);
+}
+
+function showDesktop(current) {
+  if (session !== current) return;
+  fit(current);
+  if (current.live || !current.connected || !current.display.getWidth() || !current.display.getHeight()) return;
+  clearTimeout(current.timer);
+  current.live = true;
+  setControl(current, false);
+  control.hidden = false;
+  disconnect.textContent = text.disconnect;
+  resize(current);
 }
 
 function releasePointer(current) {
@@ -172,7 +185,7 @@ function connect(token, grant) {
   const size = viewport();
   const current = {
     client, tunnel, display, view, keyboard: new clientLibrary.Keyboard(view),
-    pointer: null, controlling: false, live: false, width: size.width, height: size.height,
+    pointer: null, controlling: false, connected: false, live: false, width: size.width, height: size.height,
   };
   view.tabIndex = -1;
   view.setAttribute("role", "region");
@@ -192,31 +205,28 @@ function connect(token, grant) {
   tunnel.onstatechange = (state) => {
     if (state === clientLibrary.Tunnel.State.CLOSED) ended();
   };
-  display.onresize = () => fit(current);
+  display.onresize = () => showDesktop(current);
   client.onstatechange = (state) => {
     if (session !== current) return;
     if (state === clientLibrary.Client.State.WAITING) status.textContent = text.waiting;
     if (state === clientLibrary.Client.State.CONNECTED) {
-      clearTimeout(current.timer);
-      current.live = true;
-      setControl(current, false);
-      control.hidden = false;
-      disconnect.textContent = text.disconnect;
-      fit(current);
-      resize(current);
+      current.connected = true;
+      showDesktop(current);
     }
     if (state === clientLibrary.Client.State.DISCONNECTED) ended();
   };
 
   // Hub authenticates the tunnel using its normal browser WebSocket contract. Only the grant and
   // viewport identify the requested connection to the extension. Guacamole's token stays server-side.
-  client.connect(new URLSearchParams({
+  const params = new URLSearchParams({
     token,
     grant,
     GUAC_WIDTH: String(size.width),
     GUAC_HEIGHT: String(size.height),
     GUAC_DPI: String(size.dpi),
-  }).toString());
+  });
+  if (manager) params.set("manager", manager);
+  client.connect(params.toString());
 }
 
 async function launchError(response) {
@@ -255,7 +265,9 @@ async function start() {
   launch = controller;
   const timer = setTimeout(() => controller.abort(), 15_000);
   try {
-    const response = await fetch(new URL("launch", api), {
+    const url = new URL("launch", api);
+    if (manager) url.searchParams.set("manager", manager);
+    const response = await fetch(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,

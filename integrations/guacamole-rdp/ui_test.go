@@ -25,7 +25,7 @@ func TestMachineSection(t *testing.T) {
 	host := exttest.Start(t, manifest, exttest.Serve(t, ext.Program{
 		ID: extensionID, Version: "0.1.0", Manifest: manifest,
 		UI: map[string]ext.Page{extensionID: {Render: func(_ context.Context, r *ext.UIRequest) (*wire.View, error) {
-			return machineSection(cfg, r)
+			return machineSection(cfg, "m-abc123", r)
 		}}},
 	}))
 	req := wire.UIParams{Contribution: extensionID, Placement: wire.PlacementMachineSection, Platform: wire.PlatformWeb,
@@ -62,7 +62,8 @@ func TestMachineSection(t *testing.T) {
 			query := link.Query()
 			if item.Type != wire.ComponentLink || item.Title != test.title || link.Scheme != "https" ||
 				link.Host != viewer.Host || link.Path != viewer.Path || query.Get("machine") != machine ||
-				query.Get("lang") != test.language || query.Get("theme") != "system" || len(query) != 3 {
+				query.Get("lang") != test.language || query.Get("manager") != "m-abc123" ||
+				query.Get("theme") != "system" || len(query) != 4 {
 				t.Fatalf("%s: unexpected launch link: %+v", test.locale, item)
 			}
 		}
