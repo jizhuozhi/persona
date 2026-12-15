@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/codexdesktop"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -33,7 +34,7 @@ type watch struct {
 	tools   toolWatch
 	// A TRAE or Codex transcript that may need a fresh database projection on a follow tick.
 	dbHistory    bool
-	historyReply codexHistoryReply
+	historyReply codexdesktop.HistoryReply
 	agy          *agyWatch
 }
 

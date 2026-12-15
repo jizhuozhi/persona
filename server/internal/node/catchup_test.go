@@ -60,31 +60,25 @@ func withHub(t *testing.T, n *Node) *hubEnd {
 	hub := rpc.New("h", h2nW)
 	end := &hubEnd{}
 	hub.OnEvent = func(event string, params json.RawMessage) {
-		if event == "session.delta" {
-			var p struct {
-				Text string `json:"text"`
-			}
-			if json.Unmarshal(params, &p) == nil {
-				end.mu.Lock()
-				end.deltas = append(end.deltas, p.Text)
-				end.mu.Unlock()
-			}
-			return
-		}
-		if event != "session.items" {
+		if event != "session.items" && event != "session.delta" {
 			return
 		}
 		var p struct {
 			Items   []proto.Item `json:"items"`
+			Text    string       `json:"text"`
 			History string       `json:"history"`
 			FromSeq int          `json:"from_seq"`
 			ToSeq   int          `json:"to_seq"`
 		}
 		_ = json.Unmarshal(params, &p)
 		end.mu.Lock()
+		defer end.mu.Unlock()
+		if event == "session.delta" {
+			end.deltas = append(end.deltas, p.Text)
+			return
+		}
 		end.items = append(end.items, p.Items...)
 		end.batches = append(end.batches, pushed{len(p.Items), p.History, p.FromSeq, p.ToSeq})
-		end.mu.Unlock()
 	}
 	go func() { _ = hub.Serve(ctx, n2hR) }()
 	go func() { _ = n.peer.Serve(ctx, h2nR) }()

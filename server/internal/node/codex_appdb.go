@@ -4,10 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
-	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -16,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/codexdesktop"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -273,39 +271,9 @@ func cachedCodexArchivedInDB(home, thread string) bool {
 	return maps[0][thread] || maps[1][thread]
 }
 
-// codexDBTarget is what sqlite3 -readonly is given to open the App's database at db. The App keeps its databases in WAL
-// mode and removes their -wal and -shm when it closes one (it quit, or the database was idle); a read-only connection
-// cannot open a WAL database whose -shm is gone ("unable to open database file", seen with macOS's sqlite3 3.51), so such
-// a database is opened as immutable — without locks or a -shm — and read as it was last checkpointed: with the App's
-// connection closed, the file holds every change it committed. The path otherwise (the App has it open, or it is not in
-// WAL mode).
-func codexDBTarget(db string) string {
-	if _, err := os.Stat(db + "-shm"); err == nil {
-		return db
-	}
-	f, err := os.Open(db)
-	if err != nil {
-		return db
-	}
-	defer f.Close()
-	var header [20]byte // bytes 18 and 19, the file format's write and read versions, are 2 in WAL mode
-	if _, err := io.ReadFull(f, header[:]); err != nil || header[18] != 2 || header[19] != 2 {
-		return db
-	}
-	p := filepath.ToSlash(db)
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p // C:/… on Windows: file:///C:/…
-	}
-	return (&url.URL{Scheme: "file", Path: p, RawQuery: "immutable=1"}).String()
-}
+func codexDBTarget(db string) string { return codexdesktop.DatabaseTarget(db) }
 
-func fileStamp(path string) string {
-	st, err := os.Stat(path)
-	if err != nil {
-		return "-;"
-	}
-	return fmt.Sprintf("%d.%d;", st.ModTime().UnixNano(), st.Size())
-}
+func fileStamp(path string) string { return codexdesktop.FileStamp(path) }
 
 // readCodexAppThreads reads the unarchived rows of ids (validID only: they are put in the query as they are), plus
 // the migrated App's sidebar chats and their subagents, which have no legacy sidebar key (#6388). Exec runs are not
