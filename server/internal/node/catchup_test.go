@@ -19,11 +19,12 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// hubEnd wires n.peer to a fake hub that records every session.items event.
+// hubEnd wires n.peer to a fake hub that records transcript and live-text events.
 type hubEnd struct {
 	mu      sync.Mutex
 	items   []proto.Item
 	batches []pushed
+	deltas  []string
 }
 
 type pushed struct {
@@ -44,6 +45,12 @@ func (h *hubEnd) got() []proto.Item {
 	return append([]proto.Item(nil), h.items...)
 }
 
+func (h *hubEnd) liveTextEvents() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.deltas...)
+}
+
 func withHub(t *testing.T, n *Node) *hubEnd {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -53,6 +60,17 @@ func withHub(t *testing.T, n *Node) *hubEnd {
 	hub := rpc.New("h", h2nW)
 	end := &hubEnd{}
 	hub.OnEvent = func(event string, params json.RawMessage) {
+		if event == "session.delta" {
+			var p struct {
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(params, &p) == nil {
+				end.mu.Lock()
+				end.deltas = append(end.deltas, p.Text)
+				end.mu.Unlock()
+			}
+			return
+		}
 		if event != "session.items" {
 			return
 		}

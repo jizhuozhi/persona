@@ -556,7 +556,8 @@ func TestCodexAppChatFailedTurnAndRunningOnly(t *testing.T) {
 		{thread: appChat, id: "t0", status: "completed", ordinal: 0, items: [][2]string{userItem("u0", "hello")}},
 		{thread: appChat, id: "t1", status: "failed", ordinal: 1, errJSON: `{"message":"Selected model is at capacity.","codexErrorInfo":"serverOverloaded"}`,
 			items: [][2]string{userItem("u1", "again")}},
-		{thread: appOld, id: "r0", status: "inProgress", ordinal: 0, items: [][2]string{userItem("r0", "working on it")}},
+		{thread: appOld, id: "r0", status: "inProgress", ordinal: 0,
+			items: [][2]string{userItem("r0", "Please check"), answerItem("a0", "Checking it now")}},
 	})
 	ids := map[string]string{}
 	for _, s := range n.codexSessions(map[string]bool{}) {
@@ -575,6 +576,14 @@ func TestCodexAppChatFailedTurnAndRunningOnly(t *testing.T) {
 	if _, err := n.file(ids[appOld]); err == nil {
 		t.Fatal("a transcript for a chat whose only turn still runs")
 	}
+	hub := withHub(t, n)
+	if err := n.watch(ids[appOld], 0); err != nil {
+		t.Fatal(err)
+	}
+	defer n.unwatch(ids[appOld])
+	waitFor(t, "live text before the first transcript exists", func() bool {
+		return slices.Contains(hub.liveTextEvents(), "Checking it now")
+	})
 }
 
 // readChat lists the chats and reads one's transcript afresh.
@@ -705,6 +714,50 @@ func TestAWatchedCodexAppChatGetsItsNewTurns(t *testing.T) {
 	writeCodexApp(t, home, project, "DELETE FROM threads;"+codexAppRow(appChat, "", project, "Alpha chat", updated.Add(time.Minute), 0))
 	waitFor(t, "the App's new turn", func() bool {
 		return slices.ContainsFunc(hub.got(), func(it proto.Item) bool { return it.Text == "the App's answer" })
+	})
+}
+
+func TestWatchedCodexAppHistoryShowsTheLatestActiveReply(t *testing.T) {
+	n := remoteTestNode(t)
+	home, project := n.codexHome(), t.TempDir()
+	base := writeAppRollout(t, home, appChat, project, time.Now().Add(-time.Hour))
+	const segmentID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	segment := strings.TrimSuffix(base, ".jsonl") + "_" + segmentID + ".jsonl"
+	header := fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"history_base":{"thread_id":%q,"end_ordinal_exclusive":1}}}`+"\n", appChat, appChat)
+	if err := os.WriteFile(segment, []byte(header), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeCodexApp(t, home, project, codexAppSchema+
+		codexAppRow(appChat, segment, project, "Desktop conversation", time.Now(), 0)+
+		`ALTER TABLE threads ADD COLUMN history_mode TEXT DEFAULT 'paginated';`)
+	turns := []historyTurn{
+		{thread: appChat, id: "old", status: "completed", ordinal: 0, items: [][2]string{answerItem("old", "Previous reply")}},
+		{thread: appChat, id: "abandoned", status: "inProgress", ordinal: 1, items: [][2]string{answerItem("abandoned", "Abandoned reply")}},
+		{thread: segmentID, id: "current", status: "inProgress", ordinal: 2, items: [][2]string{userItem("input", "Please check"), answerItem("first", "Checking the details")}},
+	}
+	writeCodexHistory(t, home, turns)
+	id := n.registerCodex(home, appChat, segment)
+	hub := withHub(t, n)
+	if err := n.watch(id, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer n.unwatch(id)
+	first := "Checking the details"
+	waitFor(t, "the stored live reply", func() bool { return slices.Contains(hub.liveTextEvents(), first) })
+	if transcript := historyText(hub.got()); strings.Contains(transcript, first) {
+		t.Fatalf("running reply entered the transcript: %s", transcript)
+	}
+
+	second := "The details look right"
+	turns[2].items = append(turns[2].items, answerItem("second", second),
+		[2]string{"reasoning", `{"id":"thinking","summary":["Private reasoning"]}`})
+	writeCodexHistory(t, home, turns)
+	waitFor(t, "the replacement live reply", func() bool { return slices.Contains(hub.liveTextEvents(), second) })
+
+	turns[2].status = "completed"
+	writeCodexHistory(t, home, turns)
+	waitFor(t, "the final transcript and cleared preview", func() bool {
+		return strings.Contains(historyText(hub.got()), second) && slices.Equal(hub.liveTextEvents(), []string{first, second, ""})
 	})
 }
 
