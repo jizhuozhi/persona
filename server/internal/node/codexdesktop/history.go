@@ -3,8 +3,6 @@ package codexdesktop
 import (
 	"context"
 	"fmt"
-	"io"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -68,30 +66,22 @@ func readCodexHistoryReply(ctx context.Context, db, thread string, read func(con
 	return rows[0].Text, nil
 }
 
-// DatabaseTarget is what sqlite3 -readonly is given to open the App's database at db. The App keeps its databases in WAL
-// mode and removes their -wal and -shm when it closes one (it quit, or the database was idle); a read-only connection
-// cannot open a WAL database whose -shm is gone ("unable to open database file", seen with macOS's sqlite3 3.51), so such
-// a database is opened as immutable — without locks or a -shm — and read as it was last checkpointed: with the App's
-// connection closed, the file holds every change it committed. The path otherwise (the App has it open, or it is not in
-// WAL mode).
-func DatabaseTarget(db string) string {
-	if _, err := os.Stat(db + "-shm"); err == nil {
-		return db
+// ReadArchivedIDs reads thread ids marked archived in state_*.sqlite.
+// Returns nil when the database, sqlite3, or archived column is unavailable.
+func ReadArchivedIDs(ctx context.Context, db string, read func(context.Context, string, string, any) error) map[string]bool {
+	var rows []struct {
+		ID string `json:"id"`
 	}
-	f, err := os.Open(db)
-	if err != nil {
-		return db
+	if err := read(ctx, db, `SELECT id FROM threads WHERE archived != 0`, &rows); err != nil || len(rows) == 0 {
+		return nil
 	}
-	defer f.Close()
-	var header [20]byte // bytes 18 and 19, the file format's write and read versions, are 2 in WAL mode
-	if _, err := io.ReadFull(f, header[:]); err != nil || header[18] != 2 || header[19] != 2 {
-		return db
+	out := make(map[string]bool, len(rows))
+	for _, r := range rows {
+		if r.ID != "" {
+			out[r.ID] = true
+		}
 	}
-	p := filepath.ToSlash(db)
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p // C:/… on Windows: file:///C:/…
-	}
-	return (&url.URL{Scheme: "file", Path: p, RawQuery: "immutable=1"}).String()
+	return out
 }
 
 // FileStamp identifies a database file revision by its timestamp and size.

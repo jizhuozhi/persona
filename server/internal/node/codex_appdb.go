@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/codexdesktop"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sqlitecli"
 )
 
 // The Codex App keeps its threads in <CODEX_HOME>/state_<n>.sqlite (table threads). Since it moved their history into
@@ -196,22 +197,8 @@ func codexAppThreadsWithCursor(home string) (map[string]codexAppThread, codexApp
 	return rows, codexAppThreadsCursor{db: c, gen: c.gen}
 }
 
-// readCodexArchivedIDs reads thread ids marked archived in state_*.sqlite.
-// Returns nil when the database, sqlite3, or archived column is unavailable.
 func readCodexArchivedIDs(ctx context.Context, db string) map[string]bool {
-	var rows []struct {
-		ID string `json:"id"`
-	}
-	if err := querySQLite(ctx, db, `SELECT id FROM threads WHERE archived != 0`, &rows); err != nil || len(rows) == 0 {
-		return nil
-	}
-	out := make(map[string]bool, len(rows))
-	for _, r := range rows {
-		if r.ID != "" {
-			out[r.ID] = true
-		}
-	}
-	return out
+	return codexdesktop.ReadArchivedIDs(ctx, db, querySQLite)
 }
 
 // cachedCodexArchivedInDBMaps returns the immutable cached archived-id sets for home across both SQLite caches.
@@ -271,7 +258,7 @@ func cachedCodexArchivedInDB(home, thread string) bool {
 	return maps[0][thread] || maps[1][thread]
 }
 
-func codexDBTarget(db string) string { return codexdesktop.DatabaseTarget(db) }
+func codexDBTarget(db string) string { return sqlitecli.Target(db) }
 
 func fileStamp(path string) string { return codexdesktop.FileStamp(path) }
 
@@ -454,20 +441,7 @@ func readSQLiteJSON(ctx context.Context, db string, input io.Reader, into any, q
 	if err != nil {
 		return err
 	}
-	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
-	args := []string{"-readonly", "-bail", "-json", "-cmd", ".timeout 2000", codexDBTarget(db)}
-	cmd := exec.CommandContext(cctx, sqlite, append(args, query...)...)
-	cmd.Stdin = input
-	hideCodexSQLiteWindow(cmd)
-	out, err := cmd.Output()
-	if err != nil {
-		return err
-	}
-	if len(bytes.TrimSpace(out)) == 0 {
-		return nil
-	}
-	return json.Unmarshal(out, into)
+	return sqlitecli.ReadJSON(ctx, sqlite, db, input, into, query...)
 }
 
 // codexAppThreadOf: src is a chat the Codex App's sidebar lists that has no rollout, and its row in the App's database.
